@@ -72,9 +72,47 @@ uint16_t crc(uint8_t *date,uint16_t len)
 }
 typedef struct 
 {
-    int flen;
+    uint8_t used;
     uint8_t seq;
+    uint64_t sendtime;
+    uint8_t frame[512];
+    int retry;
 }tx;
+void txinit(tx *a)
+{
+    a->used=0;
+    a->seq=0;
+    a->retry=0;
+    a->sendtime=0;
+}
+int txrelase(tx*a,uint8_t sseq)
+{
+    if(!a->used) return 0;
+    if(a->seq==sseq)
+    {
+        txinit(a);
+        return 1;
+    }
+    printf("seq error\n");
+    return 0;
+}
+void timelimit(tx*a,serialport *b,uint64_t now)
+{
+    if(!a->used) return;
+    if(now-a->sendtime>300)
+    {
+        a->retry++;
+        printf("%d retry",a->seq);
+        if(a->retry>3)
+        {
+            txinit(a);
+            pritntf("%d timeout\n",a->seq);
+            return;
+        }
+
+    }
+}
+
 
 int assemble(uint8_t *buf,uint8_t type,uint8_t seq,uint8_t len,uint8_t *data)
 {
@@ -88,13 +126,19 @@ int assemble(uint8_t *buf,uint8_t type,uint8_t seq,uint8_t len,uint8_t *data)
     buf[5+len] = c >> 8;
     return 5+len+2;
 }
-int send(tx *a,uint8_t type)
+int send(tx *a,uint8_t type,uint8_t seq,uint8_t len,uint8_t *data,serialport *b)
 {
-    uint8_t sseq=a->seq++;
-    uint8_t tembuf[1024];
-    int fflen=assemble(tembuf,type,sseq,0,NULL);
-    int n=serialwrite(a,tembuf,fflen);
-    if(n)
+    if(a->used)
+    {
+        printf("busy\n");
+        return -1;
+    }
+    a->used=1;
+    uint8_t buf[1024];
+    assemble(buf,type,seq,len,data);
+    int n=serialwrite(b,buf,assemble(buf,type,seq,len,data));
+    if(n=assemble(buf,type,seq,len,data)) printf("write success\n");
+    return 0;
 }
 typedef struct 
 {
