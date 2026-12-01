@@ -155,6 +155,7 @@ int send(tx *a,uint8_t type,uint8_t seq,uint8_t len,uint8_t *data,serialport *b)
     a->sendtime=gettime();
     printf("tx:");
     for(int i = 0; i < flen; i++) printf("%02x ",a->frame[i]);
+    printf("\n");
     return 0;
 }
 typedef struct 
@@ -303,8 +304,18 @@ int main()
         serialclose(&s);
         return 1;
     } 
-
-
-
-    
+    while(t.used)
+    {
+        int n=read(s.fd,tmp,512);
+        if(n>0) ringbufwrite(&r,tmp,n);
+        while(parse(&t,&r,&st,gettime()))
+        {}
+        if(timelimit(&t,&s,gettime())==-1)
+        {
+            serialclose(&s);
+            return 1;
+        }
+    }
+    serialclose(&s);
+    return 0;
 }
