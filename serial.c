@@ -12,6 +12,7 @@
 #define second 0x5A
 #define third 0x03
 
+static void done(uint8_t *buf,int flen);
 typedef struct {
     int fd;
     struct termios old;
@@ -76,6 +77,7 @@ typedef struct
     uint8_t seq;
     uint64_t sendtime;
     uint8_t frame[512];
+    uint8_t len;
     int retry;
 }tx;
 void txinit(tx *a)
@@ -84,6 +86,8 @@ void txinit(tx *a)
     a->seq=0;
     a->retry=0;
     a->sendtime=0;
+    a->len=0;
+    memset(a->frame,0,sizeof(a->frame));
 }
 int txrelase(tx*a,uint8_t sseq)
 {
@@ -99,18 +103,23 @@ int txrelase(tx*a,uint8_t sseq)
 void timelimit(tx*a,serialport *b,uint64_t now)
 {
     if(!a->used) return;
-    if(now-a->sendtime>300)
-    {
-        a->retry++;
-        printf("%d retry",a->seq);
-        if(a->retry>3)
+    if(now-a->sendtime<300) return 0;
+    if(a->retry>=3)
         {
-            txinit(a);
             pritntf("%d timeout\n",a->seq);
+            txinit(a);
             return;
         }
-
+    a->retry++;
+    int n=serialwrite(b,a->frame,a->len);
+    if(n!=a->len) 
+    {
+        perror("write");
+        txinit(a);
+        return -1;
     }
+    a->sendtime=gettime();
+    return 0;
 }
 
 
@@ -118,13 +127,15 @@ int assemble(uint8_t *buf,uint8_t type,uint8_t seq,uint8_t len,uint8_t *data)
 {
     buf[0] = first;
     buf[1] = second;
-    buf[2] = type;
-    buf[3] = seq;
-    buf[4] = len;
-    memcpy(buf+5,data,len);
-    uint16_t c = crc(buf+2,5+len);
-    buf[5+len] = c >> 8;
-    return 5+len+2;
+    buf[2]= third;
+    buf[3] = type;
+    buf[4] = seq;
+    buf[5] = len;
+    if(len>0) memcpy(buf+6,data,len);
+    uint16_t c = crc(buf+2,4+len);
+    buf[6+len] =c&0xFF;
+    buf[7+len] =c>>8;
+    return 8+len;
 }
 int send(tx *a,uint8_t type,uint8_t seq,uint8_t len,uint8_t *data,serialport *b)
 {
@@ -134,10 +145,12 @@ int send(tx *a,uint8_t type,uint8_t seq,uint8_t len,uint8_t *data,serialport *b)
         return -1;
     }
     a->used=1;
-    uint8_t buf[1024];
-    assemble(buf,type,seq,len,data);
-    int n=serialwrite(b,buf,assemble(buf,type,seq,len,data));
-    if(n=assemble(buf,type,seq,len,data)) printf("write success\n");
+    int flen=assemble(a->frame,type,seq,len,data);
+    int n=serialwrite(b,a->frame,flen);
+    if(n!=flen) perror("write");
+    a->sendtime=gettime();
+    printf("tx:");
+    for(int i = 0; i < flen; i++) printf("%02x ",a->frame[i]);
     return 0;
 }
 typedef struct 
@@ -194,19 +207,22 @@ void statejudgeinit(statejudge *a)
 {
     a->state=search;
     a->got=0;
-    a->len=0;
     a->need=0;
     a->time=0;
 }
 int parse(ringbuf*a,statejudge *b,uint64_t now)
 {
     uint8_t i;
-    if(!ringbufread(a->buf,&i)) return 0;
+    if(!ringbufread(a,&i)) return 0;
     if(b->state==search)
     {
         if(b->got==0)
         {
-            if(i==first) b->got=1;
+            if(i==first)
+            {
+                b->got=1;
+                b->frame[0]=i;
+            }
         }
         else
         {
@@ -215,6 +231,7 @@ int parse(ringbuf*a,statejudge *b,uint64_t now)
                 b->got++;
                 b->state=get;
                 b->time=now;
+                b->frame[1]=i;
             }
             else if(i==first) b->got=1;
             else b->got=0;
@@ -228,34 +245,31 @@ int parse(ringbuf*a,statejudge *b,uint64_t now)
             return 1;
         }
         b->frame[b->got++]=i;
-        if(b->got==5)
+        if(b->got==6)
         {
             b->len = i;
-            b->need=b->len+2;
+            b->need=b->len+8;
         }
         if(b->got==b->need)
         {
-
+            done(b->frame,b->got);
             statejudgeinit(b);
-            //未写完，需要写完
-
-
-
-            
             return 1;
         }
     
     }  
-
 }
-
-
+static void done(tx*a,int flen)
+{
+    uint8_t seq = getseq(a->frame);
+    for(int i = 0; i < flen; i++)
+    {
+        printf("%02x ",a->frame[i]);
+    }
+    int n=txrelase(&a,seq);
+    if(n) printf("%d release\n",seq);
+}
 int main() 
 {
-    serialport a;
-    if(serialopen(&a, "/dev/pts/0") == 0) {
-        printf("serial open success\n");
-    }
-    serialclose(&a);
-    return 0;
+    
 }
