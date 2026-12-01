@@ -49,10 +49,6 @@ int serialwrite(serialport *a, uint8_t *buf, uint16_t len)
 {
     return write(a->fd, buf, len);
 }
-int serialread(serialport *a, uint8_t *buf, uint16_t len)
-{
-    return read(a->fd, buf, len);
-}
 uint16_t crc(uint8_t *date,uint16_t len)
 {
     uint16_t crc = 0xFFFF;
@@ -74,6 +70,12 @@ uint16_t crc(uint8_t *date,uint16_t len)
     }
     return crc;    
 }
+typedef struct 
+{
+    int flen;
+    uint8_t seq;
+}tx;
+
 int assemble(uint8_t *buf,uint8_t type,uint8_t seq,uint8_t len,uint8_t *data)
 {
     buf[0] = first;
@@ -85,6 +87,14 @@ int assemble(uint8_t *buf,uint8_t type,uint8_t seq,uint8_t len,uint8_t *data)
     uint16_t c = crc(buf+2,5+len);
     buf[5+len] = c >> 8;
     return 5+len+2;
+}
+int send(tx *a,uint8_t type)
+{
+    uint8_t sseq=a->seq++;
+    uint8_t tembuf[1024];
+    int fflen=assemble(tembuf,type,sseq,0,NULL);
+    int n=serialwrite(a,tembuf,fflen);
+    if(n)
 }
 typedef struct 
 {
@@ -119,6 +129,10 @@ uint64_t gettime()
     gettimeofday(&tv,NULL);
     return tv.tv_sec*1000+tv.tv_usec/1000;
 }
+uint8_t getseq(uint8_t *s)
+{
+    return s[3];
+}
 typedef struct
 {
     enum
@@ -131,21 +145,73 @@ typedef struct
     int need;
     uint8_t frame[1024];
     uint64_t time;
-}judgestate;
+}statejudge;
+void statejudgeinit(statejudge *a)
+{
+    a->state=search;
+    a->got=0;
+    a->len=0;
+    a->need=0;
+    a->time=0;
+}
+int parse(ringbuf*a,statejudge *b,uint64_t now)
+{
+    uint8_t i;
+    if(!ringbufread(a->buf,&i)) return 0;
+    if(b->state==search)
+    {
+        if(b->got==0)
+        {
+            if(i==first) b->got=1;
+        }
+        else
+        {
+            if(i==second)
+            {
+                b->got++;
+                b->state=get;
+                b->time=now;
+            }
+            else if(i==first) b->got=1;
+            else b->got=0;
+        }
+    }    
+    else
+    {
+        if(now-b->time>500) 
+        {
+            statejudgeinit(b);
+            return 1;
+        }
+        b->frame[b->got++]=i;
+        if(b->got==5)
+        {
+            b->len = i;
+            b->need=b->len+2;
+        }
+        if(b->got==b->need)
+        {
+
+            statejudgeinit(b);
+            //未写完，需要写完
+
+
+
+            
+            return 1;
+        }
+    
+    }  
+
+}
 
 
 int main() 
 {
-    // 创建一个串口对象
     serialport a;
-    // 尝试打开串口设备 "/dev/pts/0"
-    // 如果打开成功，serialopen 函数返回 0
     if(serialopen(&a, "/dev/pts/0") == 0) {
-        // 打印串口打开成功的消息
         printf("serial open success\n");
     }
-    // 关闭串口
     serialclose(&a);
-    // 程序正常退出
     return 0;
 }
