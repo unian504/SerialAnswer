@@ -6,10 +6,12 @@
 #include<fcntl.h>
 #include<errno.h>
 #include<stdint.h>
+#include<sys/time.h>
 #define baudrate B115200
-#define first 0XA5
-#define second 0X5A
-#define third 0X03
+#define first 0xA5
+#define second 0x5A
+#define third 0x03
+
 typedef struct {
     int fd;
     struct termios old;
@@ -72,7 +74,7 @@ uint16_t crc(uint8_t *date,uint16_t len)
     }
     return crc;    
 }
-int complete(uint8_t *buf,uint8_t type,uint8_t seq,uint8_t len,uint8_t *data)
+int assemble(uint8_t *buf,uint8_t type,uint8_t seq,uint8_t len,uint8_t *data)
 {
     buf[0] = first;
     buf[1] = second;
@@ -84,12 +86,66 @@ int complete(uint8_t *buf,uint8_t type,uint8_t seq,uint8_t len,uint8_t *data)
     buf[5+len] = c >> 8;
     return 5+len+2;
 }
+typedef struct 
+{
+    uint8_t buf[1024];
+    int re;
+    int wr;
+}ringbuf;
+void ringbufinit(ringbuf *a)
+{
+    a->re=0;
+    a->wr=0;
+}
+void ringbufwrite(ringbuf *a,uint8_t *buf,int len)
+{
+    int i;
+    for(i = 0; i < len; i++)
+    {
+        a->buf[a->wr]=buf[i];
+        a->wr=(a->wr+1)%1024;
+    }
+}
+int ringbufread(ringbuf *a,uint8_t *s)
+{
+    if(a->wr==a->re) return 0;
+    *s=a->buf[a->re];
+    a->re=(a->re+1)%1024;
+    return 1;
+}
+uint64_t gettime()
+{
+    struct timeval tv;
+    gettimeofday(&tv,NULL);
+    return tv.tv_sec*1000+tv.tv_usec/1000;
+}
+typedef struct
+{
+    enum
+    {
+        search,
+        get
+    }state;
+    uint8_t got;
+    uint8_t len;
+    int need;
+    uint8_t frame[1024];
+    uint64_t time;
+}judgestate;
+
+
 int main() 
 {
+    // 创建一个串口对象
     serialport a;
+    // 尝试打开串口设备 "/dev/pts/0"
+    // 如果打开成功，serialopen 函数返回 0
     if(serialopen(&a, "/dev/pts/0") == 0) {
+        // 打印串口打开成功的消息
         printf("serial open success\n");
     }
+    // 关闭串口
     serialclose(&a);
+    // 程序正常退出
     return 0;
 }
