@@ -12,7 +12,7 @@
 #define second 0x5A
 #define third 0x03
 
-static void done(uint8_t *buf,int flen);
+uint64_t gettime();
 typedef struct {
     int fd;
     struct termios old;
@@ -80,6 +80,7 @@ typedef struct
     uint8_t len;
     int retry;
 }tx;
+static void done(tx*a,uint8_t*buf,int flen);
 void txinit(tx *a)
 {
     a->used=0;
@@ -100,15 +101,15 @@ int txrelase(tx*a,uint8_t sseq)
     printf("seq error\n");
     return 0;
 }
-void timelimit(tx*a,serialport *b,uint64_t now)
+int timelimit(tx*a,serialport *b,uint64_t now)
 {
-    if(!a->used) return;
+    if(!a->used) return 0;
     if(now-a->sendtime<300) return 0;
     if(a->retry>=3)
         {
-            pritntf("%d timeout\n",a->seq);
+            printf("%d timeout\n",a->seq);
             txinit(a);
-            return;
+            return -1;
         }
     a->retry++;
     int n=serialwrite(b,a->frame,a->len);
@@ -144,8 +145,11 @@ int send(tx *a,uint8_t type,uint8_t seq,uint8_t len,uint8_t *data,serialport *b)
         printf("busy\n");
         return -1;
     }
-    a->used=1;
     int flen=assemble(a->frame,type,seq,len,data);
+    a->used=1;
+    a->seq=seq;
+    a->len=flen;
+    a->retry=0;
     int n=serialwrite(b,a->frame,flen);
     if(n!=flen) perror("write");
     a->sendtime=gettime();
@@ -188,7 +192,7 @@ uint64_t gettime()
 }
 uint8_t getseq(uint8_t *s)
 {
-    return s[3];
+    return s[4];
 }
 typedef struct
 {
@@ -207,10 +211,11 @@ void statejudgeinit(statejudge *a)
 {
     a->state=search;
     a->got=0;
+    a->len=0;
     a->need=0;
     a->time=0;
 }
-int parse(ringbuf*a,statejudge *b,uint64_t now)
+int parse(tx*t,ringbuf*a,statejudge *b,uint64_t now)
 {
     uint8_t i;
     if(!ringbufread(a,&i)) return 0;
@@ -222,19 +227,25 @@ int parse(ringbuf*a,statejudge *b,uint64_t now)
             {
                 b->got=1;
                 b->frame[0]=i;
+                b->time=now;
             }
         }
         else
         {
             if(i==second)
             {
-                b->got++;
+                b->got=2;
                 b->state=get;
                 b->time=now;
                 b->frame[1]=i;
             }
-            else if(i==first) b->got=1;
-            else b->got=0;
+            else if(i==first)
+            {
+                b->got=1;
+                b->frame[0]=i;
+                b->time=now;
+            }
+            else statejudgeinit(b);
         }
     }    
     else
@@ -252,24 +263,48 @@ int parse(ringbuf*a,statejudge *b,uint64_t now)
         }
         if(b->got==b->need)
         {
-            done(b->frame,b->got);
+            done(t,b->frame,b->got);
             statejudgeinit(b);
             return 1;
         }
     
     }  
 }
-static void done(tx*a,int flen)
+static void done(tx*a,uint8_t*buf,int flen)
 {
     uint8_t seq = getseq(a->frame);
+    uint8_t type =buf[3];
+    uint8_t len = buf[5];
+    printf("rx:");
     for(int i = 0; i < flen; i++)
     {
         printf("%02x ",a->frame[i]);
     }
-    int n=txrelase(&a,seq);
+    int n=txrelase(a,seq);
     if(n) printf("%d release\n",seq);
 }
 int main() 
 {
+    serialport s;
+    tx t;
+    ringbuf r;
+    statejudge st;
+    uint8_t tmp[512];
+    txinit(&t);
+    ringbufinit(&r);
+    statejudgeinit(&st);
+    if(serialopen(&s,"/dev/pts/2")!=0)
+    {
+        perror("open");
+        return -1;
+    }
+    if(send(&t,0x02,1,0,NULL,&s)==-1)
+    {
+        serialclose(&s);
+        return 1;
+    } 
+
+
+
     
 }
