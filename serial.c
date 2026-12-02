@@ -495,7 +495,7 @@ int main()
     ringbuf r;
     statejudge st;
     uint8_t tmp[512];
-    uint8_t seq=1;
+    uint8_t seq=40;
     unsigned int type;
     float angle;
     int channel;
@@ -528,6 +528,10 @@ int main()
             if(scanf("%d",&channel)!=1) break;
             if(exchange(&t,&s,&r,&st,&seq,0x01,0,NULL)==-1) printf("exchange0x66 error\n");
             if(searchmax(&s,&t,&r,&st,&seq,channel)==-1) printf("searchmax error\n");
+        }
+        else if(type==0x40)
+        {
+            if(exchange(&t,&s,&r,&st,&seq,0x40,0,NULL)==-1) printf("exchange0x40 error\n");
         }
         else
         {
