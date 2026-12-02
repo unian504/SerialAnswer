@@ -270,16 +270,32 @@ int parse(tx*t,ringbuf*a,statejudge *b,uint64_t now)
         }
     
     }  
+    return 1;
+}
+uint16_t getu16(uint8_t *s)
+{
+    return (uint16_t)s[0]|(uint16_t)(s[1]<<8);
+}
+float getf32(uint8_t *s)
+{
+    float t;
+    memcpy(&t,s,4);
+    return t;
+}
+void putu16(uint8_t *s,uint16_t t)
+{
+    s[0]=t&0xFF;
+    s[1]=t>>8;
 }
 static void done(tx*a,uint8_t*buf,int flen)
 {
-    uint8_t seq = getseq(a->frame);
+    uint8_t seq = getseq(buf);
     uint8_t type =buf[3];
     uint8_t len = buf[5];
     printf("rx:");
     for(int i = 0; i < flen; i++)
     {
-        printf("%02x ",a->frame[i]);
+        printf("%02x ",buf[i]);
     }
     int n=txrelase(a,seq);
     if(n) printf("%d release\n",seq);
@@ -291,21 +307,28 @@ int main()
     ringbuf r;
     statejudge st;
     uint8_t tmp[512];
-    txinit(&t);
-    ringbufinit(&r);
-    statejudgeinit(&st);
+    uint8_t seq=1;
+    unsigned int type;
     if(serialopen(&s,"/dev/pts/2")!=0)
     {
         perror("open");
         return -1;
     }
-    if(send(&t,0x02,1,0,NULL,&s)==-1)
+    while(1)
     {
-        serialclose(&s);
-        return 1;
-    } 
-    while(t.used)
-    {
+        if(scanf("%x",&type)!=1) break;
+        if(type==0) break;
+        txinit(&t);
+        ringbufinit(&r);
+        statejudgeinit(&st);
+        if(send(&t,type,seq,0,NULL,&s)==-1)
+      {
+         serialclose(&s);
+         return 1;
+      }
+      seq++;
+      while(t.used)
+      {
         int n=read(s.fd,tmp,512);
         if(n>0) ringbufwrite(&r,tmp,n);
         while(parse(&t,&r,&st,gettime()))
@@ -315,6 +338,7 @@ int main()
             serialclose(&s);
             return 1;
         }
+      }
     }
     serialclose(&s);
     return 0;
