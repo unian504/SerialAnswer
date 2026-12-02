@@ -287,6 +287,79 @@ void putu16(uint8_t *s,uint16_t t)
     s[0]=t&0xFF;
     s[1]=t>>8;
 }
+typedef struct
+{
+    uint16_t id;
+    float angle[3];
+    float speed;
+    uint16_t threshold;
+    int valid;
+}rx81;
+typedef struct
+{
+    uint16_t id;
+    float actual;
+    float target;
+    uint16_t light[3];
+    uint8_t moving;
+    uint8_t score;
+    uint8_t origin[4];
+    int valid;
+}rx82;
+typedef struct 
+{
+   uint16_t swept[3];
+   uint16_t save[3];
+   uint8_t score;
+   uint8_t open;
+}rx83;
+rx81 r81;rx82 r82;rx83 r83;
+void decode81(uint8_t *p)
+{
+    uint16_t id=getu16(p);
+    if(r81.id!=id) r81.valid=0;
+    r81.id=id;
+    for(int i=0;i<3;i++)
+    {
+        r81.angle[i]=getf32(p+2+4*i);
+        r81.speed=getf32(p+14);
+        r81.threshold=getu16(p+18);
+    }
+    r81.valid=1;
+    printf("rx81:%d %f %f %f %f %d\n",r81.id,r81.angle[0],r81.angle[1],r81.angle[2],r81.speed,r81.threshold);
+}
+void decode82(uint8_t *p)
+{
+    r82.id=getu16(p);
+    r82.actual=getf32(p+2);
+    memcpy(r82.origin,p+2,4);
+    r82.target=getf32(p+6);
+    for(int i=0;i<3;i++) r82.light[i]=getu16(p+10+2*i);
+    r82.moving=p[16];
+    r82.score=p[17];
+    r82.valid=1;
+    printf("rx82:%d %f %f %d %d %d %d %d\n",r82.id,r82.actual,r82.target,r82.light[0],r82.light[1],r82.light[2],r82.moving,r82.score);
+}
+void decodeA0(uint8_t *p)
+{
+    float actual=getf32(p);
+    float target=getf32(p+4);
+    float moving=p[8];
+    printf("rxA0:%f %f %d\n",actual,target,moving);
+}
+void decode83(uint8_t *p)
+{
+    for(int i=0;i<3;i++)
+    {
+        r83.swept[i]=getu16(p+2+2*i);
+        r83.save[i]=getu16(p+6+2*i);
+    }
+    r83.score=p[12];
+    r83.open=p[13];
+    printf("rx83:%d %d %d %d %d %d %d %d\n",r83.swept[0],r83.swept[1],r83.swept[2],r83.save[0],r83.save[1],r83.save[2],r83.score,r83.open);
+}
+
+
 static void done(tx*a,uint8_t*buf,int flen)
 {
     uint8_t seq = getseq(buf);
