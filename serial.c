@@ -317,14 +317,14 @@ rx81 r81;rx82 r82;rx83 r83;
 void decode81(uint8_t *p)
 {
     uint16_t id=getu16(p);
-    if(r81.id!=id) r81.valid=0;
+    if(r81.valid&&r81.id!=id) r82.valid=0;
     r81.id=id;
     for(int i=0;i<3;i++)
     {
         r81.angle[i]=getf32(p+2+4*i);
-        r81.speed=getf32(p+14);
-        r81.threshold=getu16(p+18);
     }
+    r81.speed=getf32(p+14);
+    r81.threshold=getu16(p+18);
     r81.valid=1;
     printf("rx81:%d %f %f %f %f %d\n",r81.id,r81.angle[0],r81.angle[1],r81.angle[2],r81.speed,r81.threshold);
 }
@@ -344,14 +344,14 @@ void decodeA0(uint8_t *p)
 {
     float actual=getf32(p);
     float target=getf32(p+4);
-    float moving=p[8];
+    uint8_t moving=p[8];
     printf("rxA0:%f %f %d\n",actual,target,moving);
 }
 void decode83(uint8_t *p)
 {
     for(int i=0;i<3;i++)
     {
-        r83.swept[i]=getu16(p+2+2*i);
+        r83.swept[i]=getu16(p+2*i);
         r83.save[i]=getu16(p+6+2*i);
     }
     r83.score=p[12];
@@ -395,13 +395,13 @@ static void done(tx*a,uint8_t*buf,int flen)
         default:break;
     }
 }
-int exchange(tx*t,serialport *s,ringbuf*r,statejudge*st,uint8_t type,uint8_t*seq,uint8_t len,uint8_t*data)
+int exchange(tx*t,serialport *s,ringbuf*r,statejudge*st,uint8_t *seq,uint8_t type,uint8_t len,uint8_t*data)
 {
     uint8_t tmp[512];
-    int new=send(&t,type,(*seq)++,len,data,s);
+    int new=send(t,type,(*seq)++,len,data,s);
     if(new==-1)
     {
-        txinit(&t); return -1;
+        txinit(t); return -1;
     }
     while(t->used)
     {
@@ -438,6 +438,7 @@ int searchangle(serialport*s,tx*t,ringbuf*r,statejudge*st,uint8_t *seq,float ang
     uint64_t start=gettime();
     while(gettime()-start<10000)
     {
+        usleep(300000);
         if(exchange(t,s,r,st,seq,0x02,0,NULL)==-1)
         {
             printf("exchange0x02 error\n");
@@ -448,10 +449,44 @@ int searchangle(serialport*s,tx*t,ringbuf*r,statejudge*st,uint8_t *seq,float ang
             printf("actual:%f",r82.actual);
             return 0;
         }
-        else
+    }
+    printf("time out\n");
+    return -1;
+}
+int searchmax(serialport*s,tx*t,ringbuf*r,statejudge*st,uint8_t *seq,int channel)
+{
+    if(r81.valid==0)
+    {
+        printf("no valid data\n");
         return -1;
     }
+    int i=channel-1;
+    float rough=r81.angle[i];
+    printf("channel:%d rough:%f\n",channel,rough);
+    if(searchangle(s,t,r,st,seq,rough)==-1) return -1;
+    float base=r82.actual;
+    uint16_t light=r82.light[i];
+    printf("base:%f light:%d\n",base,light);
+    if(light<r81.threshold)
+    {
+        float aim=(1000.0-light)/20.0;
+        float angle1=anglefix(base+aim);
+        float angle2=anglefix(base-aim);
+        if(searchangle(s,t,r,st,seq,angle1)==-1) return -1;
+        if(r82.light[i]<r81.threshold)
+        {
+            if(searchangle(s,t,r,st,seq,angle2)==-1) return -1;
+        }
+    }
+    if(r82.light[i]<r81.threshold)
+    {
+        printf("searchmax failed\n");
+        return -1;
+    }
+    printf("aimangel:%f,light:%d\n",r82.actual,r82.light[i]);
+    return 0;
 }
+
 
 int main() 
 {
@@ -462,36 +497,43 @@ int main()
     uint8_t tmp[512];
     uint8_t seq=1;
     unsigned int type;
-    if(serialopen(&s,"/dev/pts/2")!=0)
-    {
-        perror("open");
-        return -1;
-    }
+    float angle;
+    int channel;
+    uint8_t date[64];
+    txinit(&t);
+    ringbufinit(&r);
+    statejudgeinit(&st);
+    if(serialopen(&s,"/dev/pts/0")==-1) return -1;
     while(1)
     {
         if(scanf("%x",&type)!=1) break;
         if(type==0) break;
-        txinit(&t);
-        ringbufinit(&r);
-        statejudgeinit(&st);
-        if(send(&t,type,seq,0,NULL,&s)==-1)
-      {
-         serialclose(&s);
-         return 1;
-      }
-      seq++;
-      while(t.used)
-      {
-        int n=read(s.fd,tmp,512);
-        if(n>0) ringbufwrite(&r,tmp,n);
-        while(parse(&t,&r,&st,gettime()))
-        {}
-        if(timelimit(&t,&s,gettime())==-1)
+        if(type==0x01||type==0x02||type==0x03)
         {
-            serialclose(&s);
-            return 1;
+            if(exchange(&t,&s,&r,&st,&seq,type,0,NULL)==-1) printf("1 exchange error\n");
         }
-      }
+        else if(type==0x20)
+        {
+            if(scanf("%f",&angle)!=1) break;
+            if(searchangle(&s,&t,&r,&st,&seq,angle)==-1) printf("searchangle error\n");
+        }
+        else if(type==0x30)
+        {
+            if(scanf("%d",&channel)!=1) break;
+            int len=makecode(date,channel);
+            if(exchange(&t,&s,&r,&st,&seq,type,len,date)==-1) printf("exchange0x30 error\n");
+        }
+        else if(type==0x66)
+        {
+            if(scanf("%d",&channel)!=1) break;
+            if(exchange(&t,&s,&r,&st,&seq,0x01,0,NULL)==-1) printf("exchange0x66 error\n");
+            if(searchmax(&s,&t,&r,&st,&seq,channel)==-1) printf("searchmax error\n");
+        }
+        else
+        {
+            printf("type error\n");
+        }
+
     }
     serialclose(&s);
     return 0;
