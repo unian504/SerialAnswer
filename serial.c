@@ -358,6 +358,20 @@ void decode83(uint8_t *p)
     r83.open=p[13];
     printf("rx83:%d %d %d %d %d %d %d %d\n",r83.swept[0],r83.swept[1],r83.swept[2],r83.save[0],r83.save[1],r83.save[2],r83.score,r83.open);
 }
+int makecode(uint8_t*date,int channel)
+{
+    if(!r82.valid)
+    {
+        printf("no valid data\n");
+        return -1;
+    }
+    date[0]=1;
+    putu16(date+1,r82.id);
+    date[3]=channel;
+    memcpy(date+4,r82.origin,4);
+    putu16(date+8,r82.light[channel-1]);
+    return 10;
+}
 
 
 static void done(tx*a,uint8_t*buf,int flen)
@@ -372,7 +386,73 @@ static void done(tx*a,uint8_t*buf,int flen)
     }
     int n=txrelase(a,seq);
     if(n) printf("%d release\n",seq);
+    switch(type)
+    {
+        case 0x81:decode81(buf+6);break;
+        case 0x82:decode82(buf+6);break;
+        case 0x83:decode83(buf+6);break;
+        case 0xA0:decodeA0(buf+6);break;
+        default:break;
+    }
 }
+int exchange(tx*t,serialport *s,ringbuf*r,statejudge*st,uint8_t type,uint8_t*seq,uint8_t len,uint8_t*data)
+{
+    uint8_t tmp[512];
+    int new=send(&t,type,(*seq)++,len,data,s);
+    if(new==-1)
+    {
+        txinit(&t); return -1;
+    }
+    while(t->used)
+    {
+        int n=read(s->fd,tmp,sizeof(tmp));
+        if(n>0) ringbufwrite(r,tmp,n);
+        while(parse(t,r,st,gettime()))
+        {}
+        if(timelimit(t,s,gettime())==-1)
+        {
+            txinit(t);
+            ringbufinit(r);
+            statejudgeinit(st);
+            return -1;
+        }
+    }
+    return 0;
+}   
+float anglefix(float angle)
+{
+    while(angle>=360) angle-=360;
+    while(angle<0) angle+=360;
+    return angle;
+}
+int searchangle(serialport*s,tx*t,ringbuf*r,statejudge*st,uint8_t *seq,float angle)
+{
+    uint8_t date[4];
+    angle=anglefix(angle);
+    memcpy(date,&angle,4);
+    if(exchange(t,s,r,st,seq,0x20,4,date)==-1)
+    {
+        printf("exchange0x20 error\n");
+        return -1;
+    }
+    uint64_t start=gettime();
+    while(gettime()-start<10000)
+    {
+        if(exchange(t,s,r,st,seq,0x02,0,NULL)==-1)
+        {
+            printf("exchange0x02 error\n");
+            return -1;
+        }
+        if(r82.valid&&r82.moving==0)
+        {
+            printf("actual:%f",r82.actual);
+            return 0;
+        }
+        else
+        return -1;
+    }
+}
+
 int main() 
 {
     serialport s;
