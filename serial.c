@@ -11,13 +11,14 @@
 #define first 0xA5
 #define second 0x5A
 #define third 0x03
+#define dev "/dev/pts/2"
 
 uint64_t gettime();
 typedef struct {
     int fd;
     struct termios old;
 }serialport;
-int serialopen(serialport *a, char *dev) 
+int serialopen(serialport *a) 
 {
     a->fd = open(dev, O_RDWR | O_NOCTTY | O_NDELAY);
     if (a->fd == -1) {
@@ -486,7 +487,30 @@ int searchmax(serialport*s,tx*t,ringbuf*r,statejudge*st,uint8_t *seq,int channel
     printf("aimangel:%f,light:%d\n",r82.actual,r82.light[i]);
     return 0;
 }
+int autocorrect(serialport*s,tx*t,ringbuf*r,statejudge*st,uint8_t *seq)
+{
+    uint8_t date[16];
+    if(exchange(t,s,r,st,seq,0x01,0,NULL)==-1) return -1;
+    if(exchange(t,s,r,st,seq,0x03,0,NULL)==-1) return -1;
+    for(int i=1;i<=3;i++)
+    {
+        if(r83.save[i-1]>=r81.threshold) continue;
+        if(searchmax(s,t,r,st,seq,i)==-1) return -1;
+        int len = makecode(date,i);
+        if(exchange(t,s,r,st,seq,0x30,len,date)==-1) return -1;
+        if(exchange(t,s,r,st,seq,0x03,0,NULL)==-1) return -1;
+    }
+    for(int i=0;i<3;i++)
+    {
+        if(r83.save[i]<r81.threshold) return -1;
+    }
+    if(r83.open==0)
+    {
+        if(exchange(t,s,r,st,seq,0x40,0,NULL)==-1) return -1;
+    }
+    return 0;
 
+}
 
 int main() 
 {
@@ -495,7 +519,7 @@ int main()
     ringbuf r;
     statejudge st;
     uint8_t tmp[512];
-    uint8_t seq=40;
+    uint8_t seq=1;
     unsigned int type;
     float angle;
     int channel;
@@ -503,42 +527,8 @@ int main()
     txinit(&t);
     ringbufinit(&r);
     statejudgeinit(&st);
-    if(serialopen(&s,"/dev/pts/0")==-1) return -1;
-    while(1)
-    {
-        if(scanf("%x",&type)!=1) break;
-        if(type==0) break;
-        if(type==0x01||type==0x02||type==0x03)
-        {
-            if(exchange(&t,&s,&r,&st,&seq,type,0,NULL)==-1) printf("1 exchange error\n");
-        }
-        else if(type==0x20)
-        {
-            if(scanf("%f",&angle)!=1) break;
-            if(searchangle(&s,&t,&r,&st,&seq,angle)==-1) printf("searchangle error\n");
-        }
-        else if(type==0x30)
-        {
-            if(scanf("%d",&channel)!=1) break;
-            int len=makecode(date,channel);
-            if(exchange(&t,&s,&r,&st,&seq,type,len,date)==-1) printf("exchange0x30 error\n");
-        }
-        else if(type==0x66)
-        {
-            if(scanf("%d",&channel)!=1) break;
-            if(exchange(&t,&s,&r,&st,&seq,0x01,0,NULL)==-1) printf("exchange0x66 error\n");
-            if(searchmax(&s,&t,&r,&st,&seq,channel)==-1) printf("searchmax error\n");
-        }
-        else if(type==0x40)
-        {
-            if(exchange(&t,&s,&r,&st,&seq,0x40,0,NULL)==-1) printf("exchange0x40 error\n");
-        }
-        else
-        {
-            printf("type error\n");
-        }
-
-    }
+    if(serialopen(&s)==-1) return -1;
+    autocorrect(&s,&t,&r,&st,&seq);
     serialclose(&s);
     return 0;
 }
